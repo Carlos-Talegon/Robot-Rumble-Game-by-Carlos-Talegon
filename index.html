@@ -252,6 +252,7 @@ html,body{padding-bottom:36px}
 .settings-window{max-width:860px;margin:10px auto 18px;background:#1a243a;border:2px solid #3d5478;border-radius:18px;padding:12px 20px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;box-shadow:0 4px 16px #0004}
 .settings-title{margin:0;color:#84ebff;font-size:20px;font-weight:700;letter-spacing:.5px}
 .setting-item{display:flex;align-items:center;gap:10px;color:#dce7fa;font-size:15px;font-weight:600}
+#solo-count-row[hidden]{display:none}
 .setting-item label{cursor:pointer}
 .setting-item select{border-radius:8px;background:#233654;color:#fff;padding:7px 14px;border:1px solid #6680a4;font:inherit}
 .solo-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px;max-width:860px;margin:0 auto}
@@ -1400,8 +1401,10 @@ const WEAPONS = [
   { name: 'Energy bottle', desc: 'Throws a bubbly healing flask using your aim angle and power. If it hits a robot, that robot gains +20 life.' },
   { name: 'Sticky bottle', desc: 'Throws a bubbly flask that bursts into white flashing liquid on impact. Robots touching the liquid move slower and spend 20% more energy.' },
   { name: 'Ladder', desc: 'Deploys a tall vertical ladder that your robot climbs immediately to reach higher ground. Can also stack on top of another ladder.' },
+  { name: 'Elevator', desc: 'Creates a small moving platform that moves up and down in front of your robot.' },
   { name: 'Helicopter', desc: 'Calls a helicopter to fly across the map and land on mainland terrain (cannot land on islands).' },
   { name: 'Shovel', desc: 'Digs a deep crater directly beneath your robot after 2 seconds.' },
+  { name: 'Tunnel', desc: 'Digs a tunnel in the direction and angle you choose, then ends your turn.' },
   { name: 'Land mine', desc: 'Throws a proximity mine using your aim angle and power that detonates when any robot gets close. Max damage: 55.' },
   { name: 'Spring pad', desc: 'Places a bouncy pad that launches landing robots high into the air with no fall damage.' },
   { name: 'Wooden wall', desc: 'Builds a sturdy plank barrier that blocks movement and shots (2 hits to break, and can stack on top of another wooden wall).' },
@@ -1409,10 +1412,11 @@ const WEAPONS = [
   { name: 'Rest', desc: 'Lays your robot down for 2 seconds to recover +10 life and +10 energy, then ends your turn.' },
   { name: 'End turn', desc: 'Skips the rest of your action and immediately passes the turn to the next robot.' }
 ];
-const IDX_POISON = 3, IDX_ENERGY = 4, IDX_STICKY = 5, IDX_LADDER = 6, IDX_HELI = 7, IDX_SHOVEL = 8, IDX_MINE = 9, IDX_SPRING = 10, IDX_WALL = 11, IDX_MAGNET = 12, IDX_REST = 13, IDX_END = 14;
-function isAimedWeapon(w) { return w === 0 || w === 1 || w === 2 || w === IDX_POISON || w === IDX_ENERGY || w === IDX_STICKY || w === IDX_MINE || w === IDX_MAGNET; }
+const IDX_POISON = 3, IDX_ENERGY = 4, IDX_STICKY = 5, IDX_LADDER = 6, IDX_ELEVATOR = 7, IDX_HELI = 8, IDX_SHOVEL = 9, IDX_TUNNEL = 10, IDX_MINE = 11, IDX_SPRING = 12, IDX_WALL = 13, IDX_MAGNET = 14, IDX_REST = 15, IDX_END = 16;
+function isAimedWeapon(w) { return w === 0 || w === 1 || w === 2 || w === IDX_POISON || w === IDX_ENERGY || w === IDX_STICKY || w === IDX_MINE || w === IDX_MAGNET || w === IDX_TUNNEL; }
 const MAX_ENERGY = 100, WALK_ENERGY_COST = 0.25, JUMP_ENERGY_COST = 20, ROBOT_CENTER_OFFSET_Y = -28;
 const LADDER_CLIMB_HEIGHT = 180, LADDER_CLIMB_SPEED = 2.5, LADDER_TOP_WRIGGLE = 16;
+const ELEVATOR_HALF_W = 27, ELEVATOR_HALF_H = 5;
 const HELI_SCALE = 0.75, HELI_SKID_OFFSET_Y = 35 * HELI_SCALE;
 const WOOD_WALL_W = 24, WOOD_WALL_H = 54, WOOD_WALL_OFFSET_X = 34;
 const MAGNET_DURATION = 120, MAGNET_RANGE = 250;
@@ -1433,7 +1437,7 @@ function recordMatchResult() {
 }
 let state = 'presentation', teamSizes = [3,3], paused = false, statsView = false, infoView = false, infoLinkRect = null, hoveredWeapon = -1;
 const INFO_URL = 'https://sites.google.com/view/we-make-we-play/free-games';
-let bots = [], teams = [], projs = [], parts = [], texts = [], crates = [], ladders = [], helicopters = [], mines = [], springs = [], walls = [], magnets = [], stickyPuddles = [], islands = [];
+let bots = [], teams = [], projs = [], parts = [], texts = [], crates = [], ladders = [], elevators = [], helicopters = [], mines = [], springs = [], walls = [], magnets = [], stickyPuddles = [], islands = [];
 const SPRING_BOUNCE = 16, SPRING_HALF_W = 20;
 let cur = null, curTeam = 0, phase = 'aim', wind = 0, weapon = 0;
 let charge = 0, chargeFullFrames = 0, charging = false, turnActionStarted = false, settle = 0, shake = 0, winner = -1, frame = 0, turnNo = 0;
@@ -1750,7 +1754,7 @@ function newGame() {
   pretendMinutes = Math.floor(Math.random() * 1440);
   settings.hidden=true;chooser.hidden=true;actors.innerHTML='';actorNodes=[];hoveredBot=null;robotTooltip.hidden=true;
   genTerrain();
-  bots = []; teams = []; projs = []; parts = []; texts = []; crates = []; ladders = []; helicopters = []; mines = []; springs = []; walls = []; magnets = []; stickyPuddles = [];
+  bots = []; teams = []; projs = []; parts = []; texts = []; crates = []; ladders = []; elevators = []; helicopters = []; mines = []; springs = []; walls = []; magnets = []; stickyPuddles = [];
   if (!isSolo) {
     teams = TEAMS.map((t, i) => ({ ...t, name: teamNames[i], id: i, bots: [], ptr: -1 }));
     const total = teamSizes[0] + teamSizes[1], slots = [];
@@ -1852,6 +1856,15 @@ function wallHitAt(x, y, pad = 0) {
   }
   return null;
 }
+function elevatorHitAt(x, y, pad = 0) {
+  for (const elevator of elevators) {
+    if (elevator.dead) continue;
+    if (x >= elevator.x - ELEVATOR_HALF_W - pad && x <= elevator.x + ELEVATOR_HALF_W + pad && y >= elevator.y - ELEVATOR_HALF_H - pad && y <= elevator.y + ELEVATOR_HALF_H + pad) {
+      return elevator;
+    }
+  }
+  return null;
+}
 function isInStickyLiquid(b) {
   if (!b || !b.alive || b.inHeli) return false;
   for (const p of stickyPuddles) {
@@ -1886,6 +1899,19 @@ function destroySpringPad(sp) {
   sp.dead = true;
   addParts(sp.x, sp.y - 12, 18, ['#ff8fa3', '#8ecae6', '#3b3a56', '#fff'], 4.2, 34, 0.16, 3.5);
   beep(160, 0.2, 'sawtooth', 0.05, -80);
+}
+function destroyElevator(elevator) {
+  if (!elevator || elevator.dead) return;
+  elevator.dead = true;
+  addParts(elevator.x, elevator.y, 20, ['#8ecae6', '#ffcf4a', '#3b3a56', '#fff'], 4, 32, 0.14, 3.5);
+  beep(180, 0.18, 'sawtooth', 0.05, -90);
+  for (const b of bots) {
+    if (b.alive && b.onElevator === elevator) {
+      b.onElevator = null;
+      b.ground = false;
+      if (b.fallStartY === null) b.fallStartY = b.y;
+    }
+  }
 }
 function destroyHelicopter(h) {
   if (h.dead) return;
@@ -1927,6 +1953,11 @@ function explode(x, y, r, dmg, kb) {
   for (const sp of springs) {
     if (!sp.dead && Math.hypot(sp.x - x, (sp.y - 10) - y) < r + 18) {
       destroySpringPad(sp);
+    }
+  }
+  for (const elevator of elevators) {
+    if (!elevator.dead && Math.hypot(elevator.x - x, elevator.y - ELEVATOR_HALF_H) < r + ELEVATOR_HALF_W) {
+      destroyElevator(elevator);
     }
   }
   for (const h of helicopters) {
@@ -2009,7 +2040,7 @@ function walk(b, dir) {
   b.energy = Math.max(0, b.energy - energyCost);
   if (b === cur) turnActionStarted = true;
 }
-function jump(b) { if (b.ground && b.energy > 0) { b.onLadder = null; b.fallStartY = b.y; b.energy = Math.max(0, b.energy - JUMP_ENERGY_COST); b.vy = -6.2; b.vx = b.face * 2.4; b.ground = false; if (b === cur) turnActionStarted = true; beep(520, 0.12, 'square', 0.04, 300); } }
+function jump(b) { if (b.ground && b.energy > 0) { b.onLadder = null; b.onElevator = null; b.fallStartY = b.y; b.energy = Math.max(0, b.energy - JUMP_ENERGY_COST); b.vy = -6.2; b.vx = b.face * 2.4; b.ground = false; if (b === cur) turnActionStarted = true; beep(520, 0.12, 'square', 0.04, 300); } }
 function isOnIsland(b) {
   if (!b || !b.ground) return false;
   for (const isl of islands) {
@@ -2053,6 +2084,19 @@ function digHole(x, y) {
       b.climbing = null;
     }
   }
+}
+function digTunnel(b) {
+  const angle = b.aim * Math.PI / 180;
+  const dx = Math.cos(angle) * b.face, dy = -Math.sin(angle);
+  for (let distance = 0; distance <= 180; distance += 14) {
+    const x = b.x + dx * (10 + distance);
+    const y = b.y + 12 + dy * (10 + distance);
+    if (x < 0 || x >= W || y < 0 || y >= H) break;
+    crater(x, y, 22);
+  }
+  boom(0.35);
+  shake = Math.max(shake, 3);
+  addParts(b.x + dx * 90, b.y + 12 + dy * 90, 20, ['#8a5a3a', '#5a4636', '#62d65a', '#3d2a24'], 3.8, 34, 0.16, 3.5);
 }
 
 function fire() {
@@ -2099,6 +2143,18 @@ function fire() {
     b.x = lx;
     b.climbing = ladder; b.onLadder = null; b.fallStartY = null;
     b.vx = 0; b.vy = 0; b.ground = false;
+  } else if (weapon === IDX_ELEVATOR) {
+    const ex = clamp(b.x + b.face * 34, ELEVATOR_HALF_W, W - ELEVATOR_HALF_W);
+    const groundY = surfaceAt(ex, b.y);
+    elevators.push({
+      x: ex,
+      y: (groundY !== null ? groundY : b.y) - 45,
+      supportX: ex,
+      supportY: groundY !== null ? groundY : b.y,
+      direction: 1,
+      dead: false
+    });
+    beep(300, 0.12, 'triangle', 0.05, 120);
   } else if (weapon === IDX_HELI) {
     const enterFromLeft = b.x < W / 2;
     const startX = enterFromLeft ? -120 : W + 120;
@@ -2127,6 +2183,9 @@ function fire() {
     b.digging = { timer: 120 };
     b.vx = 0;
     beep(180, 0.15, 'triangle', 0.05, 40);
+  } else if (weapon === IDX_TUNNEL) {
+    digTunnel(b);
+    beep(180, 0.18, 'triangle', 0.05, 40);
   } else if (weapon === IDX_MINE) {
     const s = 3 + p * 11;
     projs.push({ type: 'mine', x: ox, y: oy, vx: dx * s, vy: dy * s, age: 0, owner: b });
@@ -2467,6 +2526,47 @@ function ladderGroundDestroyed(ladder) {
   }
   return groundCount <= 1;
 }
+function elevatorGroundDestroyed(elevator) {
+  const ex = Math.round(elevator.supportX);
+  const by = Math.round(elevator.supportY);
+  let groundCount = 0;
+  for (let dx = -8; dx <= 8; dx += 4) {
+    for (let dy = 0; dy <= 12; dy++) {
+      if (solid(ex + dx, by + dy)) groundCount++;
+    }
+  }
+  return groundCount <= 1;
+}
+function updateElevators() {
+  for (const elevator of elevators) {
+    if (elevator.dead) continue;
+    if (elevatorGroundDestroyed(elevator)) {
+      destroyElevator(elevator);
+      continue;
+    }
+    elevator.y += elevator.direction * 1.1;
+    const groundY = elevator.supportY;
+    if (elevator.y <= Math.max(16, groundY - 112)) {
+      elevator.y = Math.max(16, groundY - 112);
+      elevator.direction = 1;
+    } else if (elevator.y >= groundY - 12) {
+      elevator.y = groundY - 12;
+      elevator.direction = -1;
+    }
+    for (const b of bots) {
+      if (!b.alive || b.inHeli || b.onElevator !== elevator) continue;
+      if (Math.abs(b.x - elevator.x) <= ELEVATOR_HALF_W) {
+        b.y = elevator.y;
+        b.vy = 0;
+        b.ground = true;
+        b.fallStartY = null;
+      } else {
+        b.onElevator = null;
+      }
+    }
+  }
+  elevators = elevators.filter(elevator => !elevator.dead);
+}
 
 // ---------- update ----------
 function updateBot(b) {
@@ -2546,7 +2646,10 @@ function updateBot(b) {
     b.onLadder = null;
   }
   const standingOnWall = wallHitAt(b.x, b.y + 1, 4);
-  if (b.ground && !solid(b.x, b.y + 1) && !solid(b.x - 4, b.y + 1) && !solid(b.x + 4, b.y + 1) && !standingOnWall) {
+  const standingOnElevator = elevatorHitAt(b.x, b.y + 1, 4);
+  if (standingOnElevator) b.onElevator = standingOnElevator;
+  else if (b.onElevator) b.onElevator = null;
+  if (b.ground && !solid(b.x, b.y + 1) && !solid(b.x - 4, b.y + 1) && !solid(b.x + 4, b.y + 1) && !standingOnWall && !standingOnElevator) {
     b.ground = false;
     if (b.fallStartY === null) b.fallStartY = b.y;
   }
@@ -2565,7 +2668,8 @@ function updateBot(b) {
     if (sy) {
       const ny = b.y + sy;
       const wallBelow = sy > 0 ? wallHitAt(b.x, ny, 4) : null;
-      if (sy > 0 && (solid(b.x, ny) || wallBelow)) {
+      const elevatorBelow = sy > 0 ? elevatorHitAt(b.x, ny, 4) : null;
+      if (sy > 0 && (solid(b.x, ny) || wallBelow || elevatorBelow)) {
         const sp = springs.find(q => !q.dead && Math.abs(b.x - q.x) < SPRING_HALF_W && Math.abs(ny - q.y) < 16);
         if (sp) {
           sp.press = 14;
@@ -2590,7 +2694,10 @@ function updateBot(b) {
         }
         b.fallStartY = null;
         b.vy = 0; b.vx *= 0.5; b.ground = true;
-        if (wallBelow && !solid(b.x, ny)) {
+        b.onElevator = elevatorBelow || null;
+        if (elevatorBelow && !solid(b.x, ny)) {
+          b.y = elevatorBelow.y;
+        } else if (wallBelow && !solid(b.x, ny)) {
           b.y = wallBelow.y - wallBelow.h;
         } else {
           let g = 0; while (solid(b.x, b.y) && g < 12) { b.y--; g++; }
@@ -2650,7 +2757,8 @@ function updateProj(p) {
     const n = Math.ceil(Math.hypot(p.vx, p.vy) / 3);
     for (let i = 0; i < n; i++) {
       p.x += p.vx / n; p.y += p.vy / n;
-      let hit = solid(p.x, p.y) || !!wallHitAt(p.x, p.y, 2);
+      const elevatorHit = elevatorHitAt(p.x, p.y, 2);
+      let hit = solid(p.x, p.y) || !!wallHitAt(p.x, p.y, 2) || !!elevatorHit;
       if (!hit && snake && snake.alive && Math.hypot(p.x - snake.x, p.y - (snake.y - 8)) < 12) {
         hit = true;
       }
@@ -2667,7 +2775,7 @@ function updateProj(p) {
         const dx = (p.x - b.x) / 22, dy = (p.y - (b.y + ROBOT_CENTER_OFFSET_Y)) / 25;
         if (dx * dx + dy * dy <= 1) { hit = true; break; }
       }
-      if (hit) { explode(p.x, p.y, 38, 38, 7); p.dead = true; return; }
+      if (hit) { if (elevatorHit) destroyElevator(elevatorHit); explode(p.x, p.y, 38, 38, 7); p.dead = true; return; }
     }
     parts.push({ x: p.x, y: p.y, vx: rnd(-0.3, 0.3), vy: rnd(-0.3, 0.3), life: 20, max: 20, col: '#ffcf6b', g: 0, sz: 4 });
     if (p.x < -50 || p.x > W + 50 || p.y > waterY + 10) { p.dead = true; splash(p.x); }
@@ -2688,6 +2796,15 @@ function updateProj(p) {
           return;
         }
       }
+      const elevatorHit = elevatorHitAt(p.x, p.y, 3);
+      if (elevatorHit) {
+        destroyElevator(elevatorHit);
+        if (p.type === 'poison') breakPoisonBottle(p.x, p.y, null);
+        else if (p.type === 'energy') breakEnergyBottle(p.x, p.y, null);
+        else breakStickyBottle(p.x, p.y);
+        p.dead = true;
+        return;
+      }
       if (solid(p.x, p.y) || wallHitAt(p.x, p.y, 3)) {
         if (p.type === 'poison') breakPoisonBottle(p.x, p.y, null);
         else if (p.type === 'energy') breakEnergyBottle(p.x, p.y, null);
@@ -2704,17 +2821,23 @@ function updateProj(p) {
     p.age++;
     p.vy += 0.25;
     const nx = clamp(p.x + p.vx, 12, W - 12);
-    if (solid(nx, p.y - 6) || wallHitAt(nx, p.y - 6, 4)) {
+    const elevatorHitX = elevatorHitAt(nx, p.y - 6, 4);
+    if (elevatorHitX) destroyElevator(elevatorHitX);
+    if (solid(nx, p.y - 6) || wallHitAt(nx, p.y - 6, 4) || elevatorHitX) {
       p.vx *= -0.35;
     } else {
       p.x = nx;
     }
     const ny = p.y + p.vy;
     const wHitY = wallHitAt(p.x, ny, 4);
-    if (p.vy > 0 && (solid(p.x, ny) || wHitY)) {
+    const elevatorHitY = elevatorHitAt(p.x, ny, 4);
+    if (elevatorHitY) destroyElevator(elevatorHitY);
+    if (p.vy > 0 && (solid(p.x, ny) || wHitY || elevatorHitY)) {
       let landY = ny;
       if (wHitY && !solid(p.x, ny)) {
         landY = wHitY.y - wHitY.h;
+      } else if (elevatorHitY && !solid(p.x, ny)) {
+        landY = elevatorHitY.y;
       } else {
         let g = 0;
         while (solid(p.x, landY - 1) && g < 12) { landY--; g++; }
@@ -2734,7 +2857,9 @@ function updateProj(p) {
       beep(320, 0.08, 'sine', 0.04, -80);
       p.dead = true;
       return;
-    } else if (p.vy < 0 && (solid(p.x, ny - 12) || wallHitAt(p.x, ny - 12, 4))) {
+    } else if (p.vy < 0 && (solid(p.x, ny - 12) || wallHitAt(p.x, ny - 12, 4) || elevatorHitAt(p.x, ny - 12, 4))) {
+      const elevatorHitUp = elevatorHitAt(p.x, ny - 12, 4);
+      if (elevatorHitUp) destroyElevator(elevatorHitUp);
       p.vy = 0.4;
     } else {
       p.y = ny;
@@ -2746,25 +2871,35 @@ function updateProj(p) {
     p.vy += 0.25;
     if (p.type === 'grenade') {
       const nx = p.x + p.vx;
-      if (solid(nx, p.y) || wallHitAt(nx, p.y, 4)) p.vx *= -0.55; else p.x = nx;
+      const elevatorHitX = elevatorHitAt(nx, p.y, 4);
+      if (elevatorHitX) destroyElevator(elevatorHitX);
+      if (solid(nx, p.y) || wallHitAt(nx, p.y, 4) || elevatorHitX) p.vx *= -0.55; else p.x = nx;
       const ny = p.y + p.vy;
       const wHitY = wallHitAt(p.x, ny, 4);
-      if (solid(p.x, ny) || wHitY) { p.vy *= -0.5; p.vx *= 0.8; if (Math.abs(p.vy) < 1) p.vy = 0; beep(180, 0.04, 'square', 0.02); }
+      const elevatorHitY = elevatorHitAt(p.x, ny, 4);
+      if (elevatorHitY) destroyElevator(elevatorHitY);
+      if (solid(p.x, ny) || wHitY || elevatorHitY) { p.vy *= -0.5; p.vx *= 0.8; if (Math.abs(p.vy) < 1) p.vy = 0; beep(180, 0.04, 'square', 0.02); }
       else p.y = ny;
     } else if (p.type === 'magnet') {
       p.age++;
       const nx = clamp(p.x + p.vx, 12, W - 12);
-      if (solid(nx, p.y - 6) || wallHitAt(nx, p.y - 6, 4)) {
+      const elevatorHitX = elevatorHitAt(nx, p.y - 6, 4);
+      if (elevatorHitX) destroyElevator(elevatorHitX);
+      if (solid(nx, p.y - 6) || wallHitAt(nx, p.y - 6, 4) || elevatorHitX) {
         p.vx *= -0.35;
       } else {
         p.x = nx;
       }
       const ny = p.y + p.vy;
       const wHitY = wallHitAt(p.x, ny, 4);
-      if (p.vy > 0 && (solid(p.x, ny) || wHitY)) {
+      const elevatorHitY = elevatorHitAt(p.x, ny, 4);
+      if (elevatorHitY) destroyElevator(elevatorHitY);
+      if (p.vy > 0 && (solid(p.x, ny) || wHitY || elevatorHitY)) {
         let landY = ny;
         if (wHitY && !solid(p.x, ny)) {
           landY = wHitY.y - wHitY.h;
+        } else if (elevatorHitY && !solid(p.x, ny)) {
+          landY = elevatorHitY.y;
         } else {
           let g = 0;
           while (solid(p.x, landY - 1) && g < 12) { landY--; g++; }
@@ -2782,7 +2917,9 @@ function updateProj(p) {
         beep(300, 0.14, 'sine', 0.05, 160);
         p.dead = true;
         return;
-      } else if (p.vy < 0 && (solid(p.x, ny - 12) || wallHitAt(p.x, ny - 12, 4))) {
+      } else if (p.vy < 0 && (solid(p.x, ny - 12) || wallHitAt(p.x, ny - 12, 4) || elevatorHitAt(p.x, ny - 12, 4))) {
+        const elevatorHitUp = elevatorHitAt(p.x, ny - 12, 4);
+        if (elevatorHitUp) destroyElevator(elevatorHitUp);
         p.vy = 0.4;
       } else {
         p.y = ny;
@@ -2793,9 +2930,13 @@ function updateProj(p) {
       }
     } else {
       const nx = p.x + p.vx;
-      if (solid(nx, p.y - 3) || wallHitAt(nx, p.y - 3, 4)) p.vx = 0; else p.x = nx;
+      const elevatorHitX = elevatorHitAt(nx, p.y - 3, 4);
+      if (elevatorHitX) destroyElevator(elevatorHitX);
+      if (solid(nx, p.y - 3) || wallHitAt(nx, p.y - 3, 4) || elevatorHitX) p.vx = 0; else p.x = nx;
       const ny = p.y + p.vy;
-      if (solid(p.x, ny) || wallHitAt(p.x, ny, 4)) { p.vy = 0; p.vx *= 0.5; } else p.y = ny;
+      const elevatorHitY = elevatorHitAt(p.x, ny, 4);
+      if (elevatorHitY) destroyElevator(elevatorHitY);
+      if (solid(p.x, ny) || wallHitAt(p.x, ny, 4) || elevatorHitY) { p.vy = 0; p.vx *= 0.5; } else p.y = ny;
     }
     p.x = clamp(p.x, 0, W);
     if (p.type !== 'magnet' && p.fuse % 30 === 0 && p.fuse > 0) beep(900, 0.04, 'square', 0.02);
@@ -3052,6 +3193,7 @@ function update() {
   for (const b of bots) if (b.alive) updateBot(b);
   updateSnake();
   updateFrog();
+  updateElevators();
   for (const p of projs) updateProj(p);
   projs = projs.filter(p => !p.dead);
   for (const m of mines) updateMine(m);
@@ -3520,6 +3662,23 @@ function drawLadder(ladder) {
   }
   ctx.stroke(); ctx.restore();
 }
+function drawElevator(elevator) {
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.fillStyle = '#8ecae6';
+  rr(elevator.x - ELEVATOR_HALF_W, elevator.y - ELEVATOR_HALF_H, ELEVATOR_HALF_W * 2, ELEVATOR_HALF_H * 2, 4);
+  ctx.fill();
+  ctx.strokeStyle = '#3b3a56';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+  ctx.strokeStyle = '#ffcf4a';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(elevator.x - 15, elevator.y);
+  ctx.lineTo(elevator.x + 15, elevator.y);
+  ctx.stroke();
+  ctx.restore();
+}
 function drawShovel(b) {
   const dir = b.face;
   const vibX = Math.sin(frame * 2.1) * 2.2;
@@ -3762,6 +3921,7 @@ function draw() {
     ctx.fillStyle = '#e0383e'; ctx.fillRect(c.x - 1.5, c.y - 5, 3, 10); ctx.fillRect(c.x - 5, c.y - 1.5, 10, 3);
   }
   for (const ladder of ladders) drawLadder(ladder);
+  for (const elevator of elevators) drawElevator(elevator);
   for (const m of mines) drawLandMine(m);
   for (const m of springs) drawSpringPad(m);
   for (const mg of magnets) drawMagnet(mg);
@@ -3940,6 +4100,21 @@ function drawHUD() {
         ctx.beginPath();
         for (let r = 0; r < 5; r++) { const ry = by + 11 + r * 5.5; ctx.moveTo(ix + 15, ry); ctx.lineTo(ix + 27, ry); }
         ctx.stroke(); ctx.restore();
+      } else if (i === IDX_ELEVATOR) {
+        ctx.save();
+        ctx.fillStyle = '#8ecae6';
+        rr(ix + 8, by + 17, 26, 8, 3);
+        ctx.fill();
+        ctx.strokeStyle = '#3b3a56';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.strokeStyle = '#ffcf4a';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(ix + 14, by + 14); ctx.lineTo(ix + 14, by + 9);
+        ctx.moveTo(ix + 28, by + 28); ctx.lineTo(ix + 28, by + 33);
+        ctx.stroke();
+        ctx.restore();
       } else if (i === IDX_HELI) {
         ctx.save();
         if (heliLocked) ctx.globalAlpha = 0.45;
@@ -4018,6 +4193,48 @@ function drawHUD() {
         ctx.fillStyle = '#8ecae6';
         rr(44, 70, 12, 10, 2);
         ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      } else if (i === IDX_TUNNEL) {
+        ctx.save();
+        ctx.translate(ix + 21, by + 23);
+        ctx.scale(0.25, 0.25);
+        ctx.rotate(-0.45);
+        ctx.translate(-50, -52);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = '#3b3a56';
+        ctx.lineWidth = 4;
+        ctx.fillStyle = '#e6b98a';
+        rr(46, 24, 8, 70, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#8ecae6';
+        ctx.beginPath();
+        ctx.moveTo(10, 34);
+        ctx.quadraticCurveTo(50, 6, 90, 34);
+        ctx.lineTo(82, 36);
+        ctx.quadraticCurveTo(50, 22, 18, 36);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#3b3a56';
+        rr(44, 26, 12, 8, 2);
+        ctx.fill();
+        ctx.fillStyle = '#8ecae6';
+        rr(44, 70, 12, 10, 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+        ctx.save();
+        ctx.strokeStyle = '#ffcf4a';
+        ctx.lineWidth = 2;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(ix + 4, by + 18); ctx.lineTo(ix + 10, by + 18);
+        ctx.lineTo(ix + 7, by + 15); ctx.moveTo(ix + 10, by + 18); ctx.lineTo(ix + 7, by + 21);
+        ctx.moveTo(ix + 38, by + 26); ctx.lineTo(ix + 32, by + 26);
+        ctx.lineTo(ix + 35, by + 23); ctx.moveTo(ix + 32, by + 26); ctx.lineTo(ix + 35, by + 29);
         ctx.stroke();
         ctx.restore();
       } else if (i === IDX_MINE) {
