@@ -118,6 +118,18 @@ select{border-radius:8px;background:#233654;color:#fff;padding:7px 14px;border:1
 .instructions-card ul{margin:0;padding-left:22px;font-size:15px;line-height:1.75}
 .instructions-card li+li{margin-top:5px}
 .instructions-card button{display:block;margin:18px auto 0;background:#c9e6ff;color:#17304c}
+#online-button{background:#c9e6ff;color:#17304c;font-size:16px}
+#online-dialog{position:fixed;inset:0;z-index:9;background:#050a13d9;display:flex;align-items:center;justify-content:center;padding:20px}
+#online-dialog[hidden]{display:none}
+#online-dialog p{margin:0 0 6px;text-align:center;font-size:16px;line-height:1.5}
+#online-choose{display:flex;flex-direction:column;align-items:center;gap:10px;margin-top:10px}
+#online-choose button,#online-code-box button{margin:0}
+#online-choose input{font:inherit;text-transform:uppercase;letter-spacing:6px;text-align:center;width:150px;padding:9px;border-radius:8px;border:1px solid #6680a4;background:#233654;color:#fff}
+#online-code-box{text-align:center;margin-top:10px}
+#online-code-big{font-size:44px;font-weight:900;letter-spacing:10px;color:#8cebc7}
+#online-chip{position:fixed;left:8px;top:8px;z-index:7;background:#0b1424cc;color:#d9eaff;border:1px solid #3d5478;border-radius:10px;padding:4px 10px;font:600 12px system-ui,sans-serif;pointer-events:none}
+#online-chip[hidden]{display:none}
+#online-dialog [hidden]{display:none!important}
 @media(max-width:600px){.start-actions{gap:8px}#start{min-width:0}.instructions-card{padding:18px}.instructions-card ul{font-size:14px}}
 #chooser{position:fixed;inset:0;background:#080d18ed;z-index:5;overflow:auto;color:#eff6ff;padding:20px}
 #chooser[hidden],#settings[hidden]{display:none}
@@ -429,6 +441,7 @@ html,body{padding-bottom:36px}
 <div class="start-actions">
   <button id="start" type="button">Start battle</button>
   <button id="instructions-button" type="button" aria-haspopup="dialog" aria-controls="instructions-dialog">Instructions</button>
+  <button id="online-button" type="button" aria-haspopup="dialog" aria-controls="online-dialog">Play online with a friend</button>
   <button id="keys-button" type="button" aria-haspopup="dialog" aria-controls="keys-dialog">Keys to play</button>
 </div>
 </div>
@@ -453,6 +466,25 @@ html,body{padding-bottom:36px}
     <button id="close-instructions" type="button">Close</button>
   </div>
 </section>
+<section id="online-dialog" role="dialog" aria-modal="true" aria-labelledby="online-title" hidden>
+  <div class="instructions-card">
+    <h2 id="online-title">Play online with a friend</h2>
+    <p id="online-status"></p>
+    <div id="online-choose" hidden>
+      <button id="online-create" type="button">Create a game</button>
+      <span>or type your friend's code:</span>
+      <input id="online-code" type="text" maxlength="6" autocomplete="off" aria-label="Game code" placeholder="CODE">
+      <button id="online-join" type="button">Join</button>
+    </div>
+    <div id="online-code-box" hidden>
+      <div id="online-code-big"></div>
+      <button id="online-copy" type="button">Copy invitation</button>
+    </div>
+    <button id="online-leave" type="button" hidden>Disconnect</button>
+    <button id="online-close" type="button">Close</button>
+  </div>
+</section>
+<div id="online-chip" hidden></div>
 <section id="keys-dialog" role="dialog" aria-modal="true" aria-labelledby="keys-title" hidden>
   <div class="instructions-card">
     <h2 id="keys-title">Keys to play</h2>
@@ -473,6 +505,7 @@ html,body{padding-bottom:36px}
 <script>
 (() => {
 "use strict";
+const rrNativeRandom = Math.random.bind(Math);
 const BASE_W = 1536, BASE_H = 768, ZOOM = 1.5625;
 const W = BASE_W * ZOOM, H = BASE_H * ZOOM, INITIAL_WATER = H - 38;
 let waterY = INITIAL_WATER, seaRiseSpeed = 0;
@@ -1248,7 +1281,7 @@ function playSnakeHiss(duration = 3) {
   for (let i = 0; i < len; i++) {
     const t = i / a.sampleRate;
     const mod = 0.8 + 0.2 * Math.sin(t * 28);
-    d[i] = (Math.random() * 2 - 1) * mod;
+    d[i] = (rrNativeRandom() * 2 - 1) * mod;
   }
   const src = a.createBufferSource();
   src.buffer = buf;
@@ -1282,7 +1315,7 @@ function boom(size = 1) {
   if (sVol <= 0) return;
   const a = audio(); if (!a) return;
   const len = a.sampleRate * 0.5 * size, buf = a.createBuffer(1, len, a.sampleRate), d = buf.getChannelData(0);
-  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2);
+  for (let i = 0; i < len; i++) d[i] = (rrNativeRandom() * 2 - 1) * Math.pow(1 - i / len, 2);
   const s = a.createBufferSource(), g = a.createGain(), f = a.createBiquadFilter();
   f.type = 'lowpass'; f.frequency.value = 600; g.gain.value = 0.35 * sVol;
   s.buffer = buf; s.connect(f); f.connect(g); g.connect(a.destination); s.start();
@@ -5071,6 +5104,427 @@ function drawWindArrow(cx, cy) {
   ctx.restore();
 }
 
+// ================= ONLINE PLAY WITH A FRIEND (share a code) =================
+// Both browsers run the same game from the same random seed. Only the players' inputs travel
+// between them (lockstep), so the game itself looks and plays exactly like the normal one.
+// Connection: a short room code is exchanged through the free ntfy.sh relay, then the two
+// browsers talk directly (WebRTC data channel).
+const RRO = {
+  role: null, connected: false, live: false, mid: 0, tick: 0, D: 10,
+  queue: [], seq: 0, peerUpTo: -1, sentUpTo: -1, down: [new Set(), new Set()],
+  myHash: {}, peerHash: {}, desync: false, replaying: false, inDispatch: false,
+  restartReq: null, pendingMask: null, stallSince: 0, code: '', pc: null, dc: null, sse: null,
+  chunks: {}, lastUI: ''
+};
+let rrS = 1;
+function rrRand() {
+  rrS = (rrS + 0x6D2B79F5) >>> 0;
+  let t = rrS;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+function rrSeedOn() { Math.random = rrRand; }
+function rrSeedOff() { Math.random = rrNativeRandom; }
+const rrMe = () => (RRO.role === 'host' ? 0 : 1);
+
+// ---- screen elements ----
+const rrDialog = document.getElementById('online-dialog');
+const rrStatus = document.getElementById('online-status');
+const rrChoose = document.getElementById('online-choose');
+const rrCodeBox = document.getElementById('online-code-box');
+const rrCodeBig = document.getElementById('online-code-big');
+const rrCloseBtn = document.getElementById('online-close');
+const rrCodeInput = document.getElementById('online-code');
+const rrChip = document.getElementById('online-chip');
+const rrLeaveBtn = document.getElementById('online-leave');
+function rrShowDialog(status, opts) {
+  opts = opts || {};
+  rrDialog.hidden = false;
+  rrStatus.textContent = status;
+  rrChoose.hidden = !opts.choose;
+  rrCodeBox.hidden = !opts.code;
+  rrCloseBtn.hidden = !!opts.noClose;
+  rrLeaveBtn.hidden = !opts.leave;
+  if (opts.code) rrCodeBig.textContent = RRO.code;
+}
+function rrHideDialog() { rrDialog.hidden = true; }
+
+// ---- sending / receiving ----
+function rrSend(o) {
+  const dc = RRO.dc;
+  if (!dc || dc.readyState !== 'open') return;
+  const s = JSON.stringify(o);
+  if (s.length <= 12000) { dc.send(s); return; }
+  const id = Math.floor(rrNativeRandom() * 1e9), n = Math.ceil(s.length / 12000);
+  for (let i = 0; i < n; i++) dc.send(JSON.stringify({ c: id, i, n, d: s.slice(i * 12000, (i + 1) * 12000) }));
+}
+function rrOnRaw(raw) {
+  let m;
+  try { m = JSON.parse(raw); } catch (e) { return; }
+  if (m.c !== undefined) {
+    const a = RRO.chunks[m.c] || (RRO.chunks[m.c] = []);
+    a[m.i] = m.d;
+    if (a.filter(x => x !== undefined).length === m.n) { delete RRO.chunks[m.c]; rrOnRaw(a.join('')); }
+    return;
+  }
+  rrOnMsg(m);
+}
+function rrOnMsg(m) {
+  if (m.k === 'start') {
+    if (RRO.role !== 'guest') return;
+    if (state === 'menu') rrApplyCfg(m.cfg);
+    RRO.pendingMask = m.mask || null;
+    rrLaunch(m.m, m.s, !!m.same);
+    return;
+  }
+  if (m.m !== RRO.mid || !RRO.live) return;
+  if (m.e) for (const ev of m.e) RRO.queue.push(ev);
+  if (typeof m.u === 'number' && m.u > RRO.peerUpTo) RRO.peerUpTo = m.u;
+  if (m.h) {
+    RRO.peerHash[m.h[0]] = m.h[1];
+    if (RRO.myHash[m.h[0]] !== undefined && RRO.myHash[m.h[0]] !== m.h[1]) RRO.desync = true;
+  }
+}
+
+// ---- match settings travel from the host to the friend ----
+function rrCfg() {
+  const c = { mode: gameModeSelect.value, sea: document.getElementById('sea-level-rise').value, solo: soloCountSelect.value, tn: [], ts: [], sn: [], st: selectedTypes.slice(), so: soloTypes.slice() };
+  for (let t = 0; t < 4; t++) { c.tn.push(document.getElementById('team-name' + t).value); c.ts.push(document.getElementById('team-size' + t).value); }
+  for (let i = 0; i < 10; i++) { const el = document.getElementById('solo-name-' + i); c.sn.push(el ? el.value : soloNames[i]); }
+  return c;
+}
+function rrApplyCfg(c) {
+  gameModeSelect.value = c.mode;
+  soloCountSelect.value = c.solo;
+  document.getElementById('sea-level-rise').value = c.sea;
+  for (let t = 0; t < 4; t++) { document.getElementById('team-name' + t).value = c.tn[t]; document.getElementById('team-size' + t).value = c.ts[t]; }
+  for (let i = 0; i < 10; i++) soloNames[i] = c.sn[i];
+  selectedTypes.splice(0, selectedTypes.length, ...c.st);
+  soloTypes.splice(0, soloTypes.length, ...c.so);
+  gameModeSelect.dispatchEvent(new Event('change'));
+  soloCountSelect.dispatchEvent(new Event('change'));
+  for (let i = 0; i < 10; i++) { const el = document.getElementById('solo-name-' + i); if (el) el.value = c.sn[i]; }
+  updatePreviews();
+}
+// The ground is copied from the host, so both screens share exactly the same terrain.
+function rrMaskEncode() {
+  const runs = []; let cur = mask[0], n = 0;
+  for (let i = 0; i < mask.length; i++) { if (mask[i] === cur) n++; else { runs.push(n); cur = mask[i]; n = 1; } }
+  runs.push(n);
+  return { f: mask[0], r: runs };
+}
+function rrMaskApply(m) {
+  let i = 0, v = m.f;
+  for (const n of m.r) { mask.fill(v, i, i + n); i += n; v ^= 1; }
+}
+const rrGenPrev = genTerrain;
+genTerrain = function () {
+  rrGenPrev();
+  if (RRO.pendingMask) {
+    rrMaskApply(RRO.pendingMask);
+    RRO.pendingMask = null;
+    if (rrMapSnapshot) rrMapSnapshot.mask = mask.slice();
+  }
+};
+// While an online match is running, "new game" requests are handled by the host (new seed + map copy).
+const rrNewGamePrev = newGame;
+newGame = function () {
+  if (RRO.live && RRO.inDispatch) { RRO.restartReq = { same: rrRestoreMapPending }; return; }
+  return rrNewGamePrev.apply(this, arguments);
+};
+
+// ---- starting a match ----
+function rrLaunch(mid, seed, same) {
+  RRO.mid = mid; RRO.tick = 0; RRO.queue = []; RRO.seq = 0; RRO.peerUpTo = RRO.D - 1; RRO.sentUpTo = -1;
+  RRO.down = [new Set(), new Set()]; RRO.myHash = {}; RRO.peerHash = {}; RRO.desync = false;
+  RRO.stallSince = 0; RRO.restartReq = null; RRO.live = false;
+  for (const k in keys) delete keys[k];
+  frame = 0; aiTurnState = null; simAccumulator = 0; shake = 0;
+  rrS = seed >>> 0;
+  rrSeedOn();
+  try {
+    rrRestoreMapPending = same && !!rrMapSnapshot;
+    startBattleImmediately();
+  } finally {
+    rrRestoreMapPending = false;
+    rrSeedOff();
+  }
+  RRO.live = (state === 'play');
+  rrHideDialog();
+}
+function rrHostStart(same) {
+  const mid = RRO.mid + 1, seed = (rrNativeRandom() * 4294967296) >>> 0;
+  RRO.pendingMask = null;
+  rrLaunch(mid, seed, same);
+  if (!RRO.live) return;
+  rrSend({ k: 'start', m: mid, s: seed, same: !!same, cfg: rrCfg(), mask: same ? null : rrMaskEncode() });
+}
+settings.addEventListener('click', e => {
+  if (!e.target.closest || !e.target.closest('#start') || !RRO.connected) return;
+  e.stopImmediatePropagation(); e.preventDefault();
+  if (RRO.role !== 'host') return;
+  if (gameModeSelect.value === 'computer') { alert('Online play is for two friends. Please choose 2, 3, 4 teams or Separately.'); return; }
+  if (!validateMatchInputs()) return;
+  rrHostStart(false);
+}, true);
+
+// ---- inputs (lockstep) ----
+const RR_GAME_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' ', 'Enter', 'Escape', 'a', 'A', 'd', 'D', 'w', 'W', 's', 'S', 'p', 'P', '1', '2', 'i', 'I', 'r', 'R', 'm', 'M', 'q', 'Q']);
+function rrLiveInput() { return RRO.live && presentationDismissed && (state === 'play' || state === 'over'); }
+function rrLocal(ev) {
+  ev.p = rrMe(); ev.x = RRO.tick + RRO.D; ev.s = ++RRO.seq;
+  RRO.queue.push(ev);
+  const u = RRO.tick + RRO.D - 1;
+  if (u > RRO.sentUpTo) RRO.sentUpTo = u;
+  rrSend({ m: RRO.mid, e: [ev], u });
+}
+window.addEventListener('keydown', e => {
+  if (RRO.replaying || !rrLiveInput() || e.ctrlKey || e.metaKey || e.altKey || !RR_GAME_KEYS.has(e.key)) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  if (!e.repeat) rrLocal({ k: 1, key: e.key });
+}, true);
+window.addEventListener('keyup', e => {
+  if (RRO.replaying || !rrLiveInput() || !RR_GAME_KEYS.has(e.key)) return;
+  e.stopImmediatePropagation();
+  rrLocal({ k: 0, key: e.key });
+}, true);
+window.addEventListener('pointerdown', e => {
+  if (RRO.replaying || !rrLiveInput() || e.target !== cv) return;
+  const r = cv.getBoundingClientRect();
+  e.stopImmediatePropagation(); e.preventDefault();
+  rrLocal({ pt: 1, nx: (e.clientX - r.left) / r.width, ny: (e.clientY - r.top) / r.height });
+}, true);
+function rrApply(ev) {
+  const owner = state === 'play' ? curTeam % 2 : -1;
+  const anyone = paused || state !== 'play';
+  if (ev.pt) {
+    if (!anyone && ev.p !== owner) return;
+    const r = cv.getBoundingClientRect();
+    RRO.replaying = true;
+    try { cv.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + ev.nx * r.width, clientY: r.top + ev.ny * r.height, bubbles: true, cancelable: true, pointerType: 'mouse', button: 0 })); }
+    finally { RRO.replaying = false; }
+    return;
+  }
+  if (ev.k) {
+    const isPause = ev.key === 'p' || ev.key === 'P';
+    if (!anyone && !isPause && ev.p !== owner) return;
+    RRO.down[ev.p].add(ev.key);
+    RRO.replaying = true;
+    try { window.dispatchEvent(new KeyboardEvent('keydown', { key: ev.key, bubbles: true, cancelable: true })); }
+    finally { RRO.replaying = false; }
+  } else {
+    if (!RRO.down[ev.p].has(ev.key)) return;
+    RRO.down[ev.p].delete(ev.key);
+    RRO.replaying = true;
+    try { window.dispatchEvent(new KeyboardEvent('keyup', { key: ev.key, bubbles: true, cancelable: true })); }
+    finally { RRO.replaying = false; }
+  }
+}
+function rrHash() {
+  let h = 2166136261 >>> 0;
+  const mix = v => { h = Math.imul(h ^ (v | 0), 16777619) >>> 0; };
+  mix(curTeam); mix(turnNo); mix(Math.round(wind)); mix(phase === 'aim' ? 1 : 2); mix(bots.length);
+  for (const b of bots) { mix(Math.round(b.x * 100)); mix(Math.round(b.y * 100)); mix(Math.round(b.hp * 100)); mix(b.alive ? 1 : 0); }
+  mix(projs.length); mix(crates.length); mix(Math.round(waterY * 100));
+  return h;
+}
+// One simulation step in lockstep. Returns false when it has to wait for the friend's inputs.
+function rrStep() {
+  if (RRO.peerUpTo < RRO.tick) { if (!RRO.stallSince) RRO.stallSince = performance.now(); return false; }
+  RRO.stallSince = 0;
+  const t = RRO.tick;
+  const due = RRO.queue.filter(e => e.x <= t).sort((a, b) => a.x - b.x || a.p - b.p || a.s - b.s);
+  if (due.length) RRO.queue = RRO.queue.filter(e => e.x > t);
+  rrSeedOn();
+  try {
+    RRO.inDispatch = true;
+    for (const ev of due) rrApply(ev);
+    RRO.inDispatch = false;
+    update();
+  } finally { RRO.inDispatch = false; rrSeedOff(); }
+  RRO.tick++;
+  if (RRO.tick % 60 === 0) {
+    const h = rrHash();
+    RRO.myHash[RRO.tick] = h;
+    rrSend({ m: RRO.mid, h: [RRO.tick, h] });
+    if (RRO.peerHash[RRO.tick] !== undefined && RRO.peerHash[RRO.tick] !== h) RRO.desync = true;
+    delete RRO.myHash[RRO.tick - 600]; delete RRO.peerHash[RRO.tick - 600];
+  }
+  if (state !== 'play' && state !== 'over') RRO.live = false;
+  if (RRO.restartReq) {
+    const rq = RRO.restartReq; RRO.restartReq = null;
+    if (RRO.role === 'host') rrHostStart(rq.same);
+  }
+  return true;
+}
+function rrFrame() {
+  if (RRO.live) {
+    const u = RRO.tick + RRO.D - 1;
+    if (u > RRO.sentUpTo) { RRO.sentUpTo = u; rrSend({ m: RRO.mid, u }); }
+  }
+  if (!RRO.connected) return;
+  let txt = '🌐 Online';
+  if (state === 'play' || state === 'over') {
+    const mine = teams.filter(tm => tm.id % 2 === rrMe()).map(tm => tm.name);
+    if (RRO.live && mine.length) txt += ' · You play: ' + mine.join(', ');
+  }
+  if (RRO.desync) txt += ' · ⚠ out of sync (press P, then Q and restart)';
+  else if (RRO.stallSince && performance.now() - RRO.stallSince > 800) txt += ' · waiting for your friend…';
+  const guestWait = RRO.role === 'guest' && state === 'menu' && presentationDismissed;
+  const key = txt + '|' + guestWait;
+  if (key !== RRO.lastUI) {
+    RRO.lastUI = key;
+    rrChip.textContent = txt; rrChip.hidden = false;
+    if (guestWait && rrDialog.hidden) rrShowDialog('Connected! Waiting for your friend to start the battle…', { noClose: true, leave: true });
+  }
+}
+
+// ---- connecting (code + WebRTC) ----
+const RR_ICE = { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }] };
+const RR_RELAY = 'https://ntfy.sh/';
+function rrNewCode() {
+  const a = 'ABCDEFGHJKMNPQRSTUVWXYZ', r = new Uint32Array(6);
+  (window.crypto || { getRandomValues: x => x.forEach((_, i) => { x[i] = rrNativeRandom() * 4294967296; }) }).getRandomValues(r);
+  return Array.from(r, v => a[v % a.length]).join('');
+}
+async function rrPack(str) {
+  if (window.CompressionStream) {
+    try {
+      const cs = new CompressionStream('deflate-raw'), w = cs.writable.getWriter();
+      w.write(new TextEncoder().encode(str)); w.close();
+      const bytes = new Uint8Array(await new Response(cs.readable).arrayBuffer());
+      let s = ''; for (const b of bytes) s += String.fromCharCode(b);
+      return 'z' + btoa(s);
+    } catch (e) { /* fall back */ }
+  }
+  return 'r' + btoa(unescape(encodeURIComponent(str)));
+}
+async function rrUnpack(s) {
+  if (s[0] === 'z') {
+    const bin = atob(s.slice(1)), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const ds = new DecompressionStream('deflate-raw'), w = ds.writable.getWriter();
+    w.write(bytes); w.close();
+    return await new Response(ds.readable).text();
+  }
+  return decodeURIComponent(escape(atob(s.slice(1))));
+}
+function rrGather(pc) {
+  return new Promise(res => {
+    if (pc.iceGatheringState === 'complete') return res();
+    const t = setTimeout(res, 5000);
+    pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } });
+  });
+}
+function rrRelayPost(code, text) {
+  return fetch(RR_RELAY + 'rrumble-' + code, { method: 'POST', body: text });
+}
+function rrRelayListen(code, since, onText) {
+  const es = new EventSource(RR_RELAY + 'rrumble-' + code + '/sse' + (since ? '?since=all' : ''));
+  es.onmessage = ev => { try { const d = JSON.parse(ev.data); if (d.event === 'message' && d.message) onText(d.message); } catch (e) { /* ignore */ } };
+  RRO.sse = es;
+  return es;
+}
+function rrReset() {
+  try { if (RRO.sse) RRO.sse.close(); } catch (e) { /* ignore */ }
+  try { if (RRO.dc) { RRO.dc.onclose = null; RRO.dc.close(); } } catch (e) { /* ignore */ }
+  try { if (RRO.pc) RRO.pc.close(); } catch (e) { /* ignore */ }
+  RRO.sse = null; RRO.dc = null; RRO.pc = null; RRO.connected = false; RRO.live = false; RRO.role = null; RRO.lastUI = '';
+  if (RRO.timer) { clearTimeout(RRO.timer); RRO.timer = null; }
+  rrChip.hidden = true;
+}
+function rrBindChannel(dc) {
+  RRO.dc = dc;
+  dc.onopen = () => {
+    RRO.connected = true;
+    if (RRO.timer) { clearTimeout(RRO.timer); RRO.timer = null; }
+    try { if (RRO.sse) RRO.sse.close(); } catch (e) { /* ignore */ }
+    RRO.sse = null;
+    if (RRO.role === 'host') rrShowDialog('Your friend is connected! Close this window, set up the teams as usual and press "Start battle". You play the 1st team, your friend the 2nd.', { leave: true });
+    else rrShowDialog('Connected! Waiting for your friend to start the battle…', { noClose: true, leave: true });
+  };
+  dc.onmessage = ev => rrOnRaw(ev.data);
+  dc.onclose = () => {
+    const was = RRO.connected;
+    rrReset();
+    if (was) rrShowDialog('The connection with your friend was lost. The game continues here as a normal game.', { choose: true });
+  };
+}
+function rrFail(msg) {
+  rrReset();
+  rrShowDialog(msg, { choose: true });
+}
+async function rrCreate() {
+  rrReset();
+  RRO.role = 'host'; RRO.code = rrNewCode();
+  rrShowDialog('Creating your game…', {});
+  try {
+    const pc = new RTCPeerConnection(RR_ICE);
+    RRO.pc = pc;
+    rrBindChannel(pc.createDataChannel('rr'));
+    await pc.setLocalDescription(await pc.createOffer());
+    await rrGather(pc);
+    let got = false;
+    rrRelayListen(RRO.code, false, async m => {
+      if (got || m.slice(0, 2) !== 'A:') return;
+      got = true;
+      try { await pc.setRemoteDescription({ type: 'answer', sdp: await rrUnpack(m.slice(2)) }); }
+      catch (e) { rrFail('Could not connect. Please try again.'); }
+    });
+    const packed = await rrPack(pc.localDescription.sdp);
+    if (packed.length > 3900) throw new Error('offer too long');
+    const r = await rrRelayPost(RRO.code, 'O:' + packed);
+    if (!r.ok) throw new Error('relay');
+    rrShowDialog('Send this code to your friend. They open the game, press "Play online with a friend", type the code and press Join. Waiting for them…', { code: true, leave: true });
+    RRO.timer = setTimeout(() => { if (!RRO.connected) rrFail('Nobody joined in 10 minutes. Create a new game to try again.'); }, 600000);
+  } catch (e) {
+    rrFail('Could not create the game. Check your internet connection and try again.');
+  }
+}
+async function rrJoin(code) {
+  code = (code || '').toUpperCase().replace(/[^A-Z]/g, '');
+  if (code.length !== 6) { rrStatus.textContent = 'Type the 6-letter code your friend gave you.'; return; }
+  rrReset();
+  RRO.role = 'guest'; RRO.code = code;
+  rrShowDialog('Looking for the game…', {});
+  try {
+    const pc = new RTCPeerConnection(RR_ICE);
+    RRO.pc = pc;
+    pc.ondatachannel = e => rrBindChannel(e.channel);
+    let got = false;
+    RRO.timer = setTimeout(() => { if (!got) rrFail('No game found with that code. Check the code and try again.'); }, 15000);
+    rrRelayListen(code, true, async m => {
+      if (got || m.slice(0, 2) !== 'O:') return;
+      got = true;
+      clearTimeout(RRO.timer);
+      try {
+        rrStatus.textContent = 'Connecting…';
+        await pc.setRemoteDescription({ type: 'offer', sdp: await rrUnpack(m.slice(2)) });
+        await pc.setLocalDescription(await pc.createAnswer());
+        await rrGather(pc);
+        const packed = await rrPack(pc.localDescription.sdp);
+        const r = await rrRelayPost(code, 'A:' + packed);
+        if (!r.ok) throw new Error('relay');
+        RRO.timer = setTimeout(() => { if (!RRO.connected) rrFail('Could not connect directly. Some work or school networks block this. Try another network, or both use the same Wi-Fi.'); }, 30000);
+      } catch (e) { rrFail('Could not connect. Please try again.'); }
+    });
+  } catch (e) { rrFail('Could not join. Check your internet connection and try again.'); }
+}
+document.getElementById('online-button').addEventListener('click', () => {
+  if (RRO.connected) rrShowDialog(RRO.role === 'host' ? 'You are connected with your friend. Close this window and press "Start battle".' : 'Connected! Waiting for your friend to start the battle…', { leave: true, noClose: RRO.role === 'guest' });
+  else rrShowDialog('Play with a friend over the internet. One of you creates a game and shares the code, the other joins with it.', { choose: true });
+});
+document.getElementById('online-create').addEventListener('click', rrCreate);
+document.getElementById('online-join').addEventListener('click', () => rrJoin(rrCodeInput.value));
+rrCodeInput.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') rrJoin(rrCodeInput.value); });
+rrCloseBtn.addEventListener('click', rrHideDialog);
+rrLeaveBtn.addEventListener('click', () => { rrReset(); rrHideDialog(); });
+document.getElementById('online-copy').addEventListener('click', () => {
+  const txt = 'Play Robot Rumble with me online! Open the game, press "Play online with a friend", then "Join" and type this code: ' + RRO.code;
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(() => { rrStatus.textContent = 'Copied! Paste it in a message to your friend. Waiting for them…'; }, () => { });
+});
+
 // RULE: Fixed-timestep accumulator loop with clamped dt (CONFIG.maxFrameTime) and a spiral-of-death
 // guard (CONFIG.maxStepsPerFrame). Gameplay speed is identical on 60Hz, 120Hz, and 144Hz monitors,
 // and returning from a background tab never fast-forwards the match.
@@ -5082,10 +5536,12 @@ function loop(now) {
   simAccumulator += dt;
   let steps = 0;
   while (simAccumulator >= CONFIG.fixedStep && steps < CONFIG.maxStepsPerFrame) {
-    update();
+    if (RRO.live) { if (!rrStep()) { simAccumulator = Math.min(simAccumulator, CONFIG.fixedStep); break; } }
+    else update();
     simAccumulator -= CONFIG.fixedStep;
     steps++;
   }
+  rrFrame();
   if (steps >= CONFIG.maxStepsPerFrame) simAccumulator = 0;
   draw();
   requestAnimationFrame(loop);
