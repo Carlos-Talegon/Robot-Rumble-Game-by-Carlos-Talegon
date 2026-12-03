@@ -257,6 +257,8 @@ html,body{padding-bottom:36px}
 .settings-title{margin:0;color:#84ebff;font-size:20px;font-weight:700;letter-spacing:.5px}
 .setting-item{display:flex;align-items:center;gap:10px;color:#dce7fa;font-size:15px;font-weight:600}
 #solo-count-row[hidden]{display:none}
+#ai-count-row[hidden]{display:none}
+.robot-rumble-computer-hidden{display:none}
 .setting-item label{cursor:pointer}
 .setting-item select{border-radius:8px;background:#233654;color:#fff;padding:7px 14px;border:1px solid #6680a4;font:inherit}
 .solo-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px;max-width:860px;margin:0 auto}
@@ -375,6 +377,22 @@ html,body{padding-bottom:36px}
       <option value="3">3 teams</option>
       <option value="4">4 teams</option>
       <option value="separate">Separately</option>
+      <option value="computer">1 human vs computer</option>
+    </select>
+  </div>
+  <div class="setting-item" id="ai-count-row" hidden>
+    <label for="ai-count">How many AI Robots do you want?</label>
+    <select id="ai-count" aria-label="How many AI Robots do you want?">
+      <option value="1">1</option>
+      <option value="2">2</option>
+      <option value="3" selected>3</option>
+      <option value="4">4</option>
+      <option value="5">5</option>
+      <option value="6">6</option>
+      <option value="7">7</option>
+      <option value="8">8</option>
+      <option value="9">9</option>
+      <option value="10">10</option>
     </select>
   </div>
   <div class="setting-item" id="solo-count-row" hidden>
@@ -1023,10 +1041,18 @@ let gameMode='2', soloCount=4, choosingMode='team', choosingSolo=0;
 const settings=document.getElementById('settings'), chooser=document.getElementById('chooser'), actors=document.getElementById('actors');
 const stageElement=document.getElementById('stage'), robotTooltip=document.getElementById('robot-tooltip');
 const gameModeSelect=document.getElementById('game-mode'), soloCountRow=document.getElementById('solo-count-row'), soloCountSelect=document.getElementById('solo-count');
+const aiCountRow=document.getElementById('ai-count-row'), aiCountSelect=document.getElementById('ai-count');
 const teamsPanel=document.getElementById('teams-panel'), soloPanel=document.getElementById('solo-panel');
 let choosingTeam=0, actorNodes=[], hoveredBot=null;
 let snake=null, snakeNode=null;
 let frog=null, frogNode=null;
+function syncComputerUI(){
+ const computer=gameModeSelect.value==='computer';
+ aiCountRow.hidden=!computer;
+ document.querySelectorAll('.team-panel .squad-size').forEach(label=>label.classList.toggle('robot-rumble-computer-hidden',computer));
+}
+gameModeSelect.addEventListener('change',syncComputerUI);
+syncComputerUI();
 function updatePreviews(){
  for(let t=0;t<4;t++){
   document.getElementById('preview'+t).innerHTML=robotSVG(selectedTypes[t]);
@@ -1533,6 +1559,7 @@ let bots = [], teams = [], projs = [], parts = [], texts = [], crates = [], ladd
 const SPRING_BOUNCE = 16, SPRING_HALF_W = 20;
 let cur = null, curTeam = 0, phase = 'aim', wind = 0, weapon = 0;
 let charge = 0, chargeFullFrames = 0, charging = false, turnActionStarted = false, settle = 0, shake = 0, winner = -1, frame = 0, turnNo = 0;
+let aiTurnState = null;
 const keys = {};
 const clouds = Array.from({ length: 7 }, () => ({ x: rnd(0, W), y: rnd(30, 260), s: rnd(0.6, 1.4) }));
 
@@ -1784,10 +1811,11 @@ function updateSnake() {
 function validateMatchInputs() {
   gameMode = gameModeSelect.value;
   const isSolo = gameMode === 'separate';
+  const isComputer = gameMode === 'computer';
   if (!isSolo) {
     const teamCount = clamp(parseInt(gameMode,10)||2,2,4);
     const teamNames = Array.from({length:teamCount},(_,t)=>document.getElementById('team-name'+t).value.trim());
-    for(let t=0;t<teamCount;t++){
+    for(let t=0;t<(isComputer?1:teamCount);t++){
       const input=document.getElementById('team-name'+t);
       input.setCustomValidity(teamNames[t]?'':'Enter a team name.');
       if(!input.reportValidity()) return false;
@@ -1811,17 +1839,21 @@ function validateMatchInputs() {
 function newGame() {
   gameMode = gameModeSelect.value;
   const isSolo = gameMode === 'separate';
+  const isComputer = gameMode === 'computer';
   let teamNames = [];
   if (!isSolo) {
     const teamCount = clamp(parseInt(gameMode,10)||2,2,4);
-    teamNames = Array.from({length:teamCount},(_,t)=>document.getElementById('team-name'+t).value.trim());
-    for(let t=0;t<teamCount;t++){
+    teamNames = Array.from({length:teamCount},(_,t)=>{
+      const name=document.getElementById('team-name'+t).value.trim();
+      return isComputer&&t===1?(name||'Computer'):name;
+    });
+    for(let t=0;t<(isComputer?1:teamCount);t++){
       const input=document.getElementById('team-name'+t);
       input.setCustomValidity(teamNames[t]?'':'Enter a team name.');
       if(!input.reportValidity()) return;
       input.value=teamNames[t];
     }
-    teamSizes=Array.from({length:teamCount},(_,t)=>clamp(parseInt(document.getElementById('team-size'+t).value,10)||1,1,10));
+    teamSizes=isComputer?[1,clamp(parseInt(aiCountSelect.value,10)||3,1,10)]:Array.from({length:teamCount},(_,t)=>clamp(parseInt(document.getElementById('team-size'+t).value,10)||1,1,10));
   } else {
     soloCount = clamp(parseInt(soloCountSelect.value,10)||4,2,10);
     for (let i = 0; i < soloCount; i++) {
@@ -1859,7 +1891,7 @@ function newGame() {
     for (let ti = 0; ti < teamCount; ti++) for (let k = 0; k < teamSizes[ti]; k++) {
       const x = slots[n++];
       let y = H - 1; while (y > 0 && solid(x, y)) y--; y++;
-      const b = { x, y: y - 2, vx: 0, vy: 0, hp: 100, shown: 100, energy: MAX_ENERGY, damageInflicted: 0, shotsFired: 0, shotsHit: 0, team: ti, name: teamNames[ti] + '-' + String(k + 1).padStart(2, '0'), robotType:selectedTypes[ti], face: ti ? -1 : 1, aim: 30, alive: true, ground: true, fallStartY: null, inHeli: null, digging: null, resting: null, lyingDown: false, sleepTimer: 0, blinkBars: 0, hurt: 0, blink: rnd(0, 200), id: bots.length, snakePoisoned: false, snakePoisonTimer: 0, bottlePoisoned: false, bottlePoisonTimer: 0, snakeBiteCooldown: 0, ouchBubbleTimer: 0 };
+      const b = { x, y: y - 2, vx: 0, vy: 0, hp: 100, shown: 100, energy: MAX_ENERGY, damageInflicted: 0, shotsFired: 0, shotsHit: 0, team: ti, name: teamNames[ti] + '-' + String(k + 1).padStart(2, '0'), robotType:selectedTypes[ti], face: ti ? -1 : 1, aim: 30, alive: true, ground: true, fallStartY: null, inHeli: null, digging: null, resting: null, lyingDown: false, sleepTimer: 0, blinkBars: 0, hurt: 0, blink: rnd(0, 200), id: bots.length, snakePoisoned: false, snakePoisonTimer: 0, bottlePoisoned: false, bottlePoisonTimer: 0, snakeBiteCooldown: 0, ouchBubbleTimer: 0, aiControlled:isComputer&&ti===1 };
       bots.push(b); teams[ti].bots.push(b);
     }
   } else {
@@ -2675,6 +2707,96 @@ function updateElevators() {
   elevators = elevators.filter(elevator => !elevator.dead);
 }
 
+function computerTurnActive(){
+  return state==='play'&&!paused&&gameMode==='computer'&&cur&&cur.aiControlled;
+}
+function findComputerShot(bot,target,shotWeapon){
+  const gravity=shotWeapon===IDX_POISON?0.25:0.2;
+  const powers=[0.35,0.5,0.65,0.8,0.95];
+  const candidates=[];
+  const face=bot.face;
+  for(let angle=-75;angle<=85;angle+=5){
+    for(const power of powers){
+      const radians=angle*Math.PI/180;
+      const speed=(shotWeapon===IDX_POISON?3:4)+power*(shotWeapon===IDX_POISON?11:13);
+      let x=bot.x+Math.cos(radians)*face*14;
+      let y=bot.y-15-Math.sin(radians)*14;
+      let vx=Math.cos(radians)*face*speed, vy=-Math.sin(radians)*speed;
+      let closest=Infinity;
+      for(let tick=0;tick<150;tick++){
+        vx+=wind*0.004;
+        vy+=gravity;
+        const steps=Math.max(1,Math.ceil(Math.hypot(vx,vy)/3));
+        let blocked=false;
+        for(let step=0;step<steps;step++){
+          x+=vx/steps;
+          y+=vy/steps;
+          const dx=(x-target.x)/22, dy=(y-(target.y+ROBOT_CENTER_OFFSET_Y))/26;
+          const distance=Math.hypot(dx,dy);
+          if(distance<closest)closest=distance;
+          if(distance<=1){closest=0;blocked=true;break}
+          if(x<0||x>=W||y<0||y>=H||solid(x,y)||wallHitAt(x,y,2)){blocked=true;break}
+        }
+        if(blocked)break;
+      }
+      candidates.push({angle,power,score:closest});
+    }
+  }
+  candidates.sort((a,b)=>a.score-b.score);
+  const best=candidates[0];
+  const varied=candidates.filter(candidate=>candidate.score<=best.score+0.12);
+  return varied[Math.floor(Math.random()*varied.length)]||best;
+}
+function updateComputerTurn(){
+  if(!computerTurnActive()){aiTurnState=null;return}
+  if(phase!=='aim'||!cur.alive||cur.inHeli)return;
+  if(!aiTurnState||aiTurnState.bot!==cur)aiTurnState={bot:cur,walkFrames:0,delay:0,attacking:false};
+  const targets=bots.filter(bot=>bot.alive&&bot.team===0&&!bot.inHeli);
+  if(!targets.length){weapon=IDX_END;fire();return}
+  targets.sort((a,b)=>(Math.abs(cur.x-a.x)+a.hp*1.1)-(Math.abs(cur.x-b.x)+b.hp*1.1));
+  const target=targets[0];
+  const dx=target.x-cur.x, dy=target.y-cur.y;
+  const distance=Math.hypot(dx,dy);
+  if(!aiTurnState.attacking&&distance>420&&aiTurnState.walkFrames<36&&cur.energy>8&&cur.ground){
+    const direction=dx<0?-1:1;
+    cur.face=direction;
+    if(cur.ground&&(dy<-45||solid(cur.x+direction*14,cur.y-16))&&cur.energy>=JUMP_ENERGY_COST){
+      jump(cur);
+      aiTurnState.walkFrames=36;
+    }else{
+      const oldX=cur.x;
+      walk(cur,direction);
+      aiTurnState.walkFrames++;
+      if(cur.x===oldX)aiTurnState.walkFrames=36;
+    }
+    return;
+  }
+  aiTurnState.attacking=true;
+  if(aiTurnState.delay<24){aiTurnState.delay++;return}
+  if(cur.hp<24&&Math.random()<0.65){
+    weapon=IDX_REST;
+    fire();
+    return;
+  }
+  cur.face=dx<0?-1:1;
+  weapon=target.bottlePoisoned||Math.random()>0.28?0:IDX_POISON;
+  const shot=findComputerShot(cur,target,weapon);
+  cur.aim=shot.angle;
+  charge=shot.power;
+  fire();
+}
+window.addEventListener('keydown',e=>{
+  if(!computerTurnActive()||e.key==='p'||e.key==='P')return;
+  keys[e.key]=false;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+},true);
+window.addEventListener('keyup',e=>{
+  if(!computerTurnActive())return;
+  keys[e.key]=false;
+  e.stopImmediatePropagation();
+},true);
+
 // ---------- update ----------
 function updateBot(b) {
   b.blink++; if (b.hurt > 0) b.hurt--;
@@ -3277,7 +3399,8 @@ function update() {
   }
   for (const c of clouds) { c.x += wind * 0.03 * c.s + 0.05; if (c.x > W + 120) c.x = -120; if (c.x < -120) c.x = W + 120; }
   if (state !== 'play') { stepFx(); return; }
-  if (phase === 'aim' && cur.alive && !cur.inHeli) {
+  updateComputerTurn();
+  if (phase === 'aim' && cur.alive && !cur.inHeli && !computerTurnActive()) {
     const left = keys['ArrowLeft'] || keys['a'] || keys['A'];
     const right = keys['ArrowRight'] || keys['d'] || keys['D'];
     if (cur.energy > 0) {
